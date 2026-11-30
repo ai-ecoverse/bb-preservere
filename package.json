@@ -1,0 +1,63 @@
+{
+  "name": "bb-plugin-preservere",
+  "version": "0.0.0",
+  "description": "Switches a bb thread to the next model in your preference chain when a provider's content filter stops it.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "bb",
+    "bb-plugin",
+    "content-filter",
+    "fallback",
+    "model-routing"
+  ],
+  "homepage": "https://github.com/ai-ecoverse/bb-preservere#readme",
+  "bugs": {
+    "url": "https://github.com/ai-ecoverse/bb-preservere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-ecoverse/bb-preservere.git"
+  },
+  "engines": {
+    "bb": ">=0.50",
+    "bbPluginSdk": ">=0.6.157"
+  },
+  "bb": {
+    "name": "Preservere",
+    "description": "Switches a bb thread to the next model in your preference chain when a provider's content filter stops it.",
+    "branding": {
+      "icon": "./assets/logo.svg"
+    },
+    "server": "./server.ts",
+    "skills": []
+  },
+  "scripts": {
+    "prepare": "slicc-install-hooks",
+    "build": "bb plugin build .",
+    "test": "node --test 'test/integration/*.test.mjs'",
+    "test:unit": "NODE_NO_WARNINGS=1 mcr -c node_modules/@ai-ecoverse/slicc-shared-web/mcr.config.mjs node --test 'test/unit/**/*.test.mjs'",
+    "typecheck": "tsc",
+    "lint": "slicc-lint",
+    "format": "biome check --write .",
+    "release": "semantic-release"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@ai-ecoverse/slicc-shared-web": "3.0.1",
+    "@biomejs/biome": "2.6.9",
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@semantic-release/git": "11.0.1",
+    "@types/better-sqlite3": "7.6.13",
+    "@types/node": "26.6.6",
+    "better-sqlite3": "13.2.0",
+    "cron-parser": "5.10.7",
+    "hono": "4.13.23",
+    "lefthook": "2.2.4",
+    "monocart-coverage-reports": "3.3.1",
+    "semantic-release": "25.0.9",
+    "typescript": "7.0.2"
+  }
+}
