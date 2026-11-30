@@ -2,7 +2,6 @@ export interface ChainEntry {
   raw: string;
   providerId: string | null;
   alias: string;
-  key: string;
 }
 
 export type Chain = readonly ChainEntry[];
@@ -22,7 +21,7 @@ export interface Current {
 
 export interface Tried {
   models: ReadonlySet<string>;
-  aliases: ReadonlySet<string>;
+  families: ReadonlySet<string>;
 }
 
 export type CatalogLookup = (providerId: string) => Promise<readonly ModelOption[]>;
@@ -35,6 +34,9 @@ export interface Target {
 const PROVIDER_PREFIX = /^([a-z][a-z0-9-]*):(.+)$/;
 const ENTRY_SEPARATOR = /\s*(?:->|→|=>|,|>)\s*/;
 const CHAIN_SEPARATOR = /[\n;]+/;
+const REGION_PREFIX = /^(?:global|us|eu|au|apac|jp|in|ca|uk|us-gov)\./;
+const VENDOR_PREFIX =
+  /^(?:anthropic|openai|xai|meta|mistral|amazon|google|deepseek|qwen|cohere|ai21|writer|moonshot|minimax|zai)\./;
 
 export function modelKey(providerId: string, model: string): string {
   return `${providerId}:${model}`;
@@ -53,15 +55,25 @@ export function tokens(text: string): string[] {
     .filter((token) => token.length > 0);
 }
 
-function parseEntry(raw: string): ChainEntry | null {
+export function family(model: string): string {
+  const id = model.toLowerCase();
+  const base = id
+    .slice(id.lastIndexOf('/') + 1)
+    .replace(REGION_PREFIX, '')
+    .replace(VENDOR_PREFIX, '')
+    .replace(/-v\d+(?::\d+)?$/, '')
+    .replace(/-\d{8}$/, '');
+  return tokens(base).join(' ');
+}
+
+export function parseEntry(raw: string): ChainEntry | null {
   const text = raw.trim();
   if (text.length === 0) return null;
   const prefixed = PROVIDER_PREFIX.exec(text);
   const providerId = prefixed?.[1] ?? null;
   const alias = (prefixed?.[2] ?? text).trim();
-  const aliasTokens = tokens(alias);
-  if (aliasTokens.length === 0) return null;
-  return { raw: text, providerId, alias, key: aliasTokens.join(' ') };
+  if (tokens(alias).length === 0) return null;
+  return { raw: text, providerId, alias };
 }
 
 export function parseChains(text: string): Chain[] {
@@ -157,12 +169,38 @@ export function providerOrder(
   return [current.providerId, ...providers.filter((id) => id !== current.providerId)];
 }
 
+function sameFamily(
+  entry: ChainEntry,
+  options: readonly ModelOption[],
+  current: Current
+): ModelOption | null {
+  const wanted = family(entry.alias);
+  const ranked = options
+    .map((option, index) => ({ option, index }))
+    .filter(({ option }) => family(option.model) === wanted)
+    .map(
+      ({ option, index }): Ranked => ({
+        option,
+        exact: false,
+        prefix: commonPrefix(option.model, current.model),
+        extra: 0,
+        index,
+      })
+    )
+    .sort(compareRanked);
+  return ranked[0]?.option ?? null;
+}
+
 export async function resolveEntry(
   entry: ChainEntry,
   current: Current,
   providers: readonly string[],
   catalog: CatalogLookup
 ): Promise<ModelOption | null> {
+  if (entry.providerId !== null) {
+    const own = sameFamily(entry, await catalog(current.providerId), current);
+    if (own !== null) return own;
+  }
   for (const providerId of providerOrder(entry, current, providers)) {
     const match = bestMatch(entry, await catalog(providerId), current);
     if (match !== null) return match;
@@ -184,18 +222,22 @@ export function currentOption(current: Current, options: readonly ModelOption[])
 
 export function selectChain(chains: readonly Chain[], current: ModelOption): Chain | null {
   return (
-    chains.find((chain) => chain.some((entry) => entryMatches(entry, current))) ?? chains[0] ?? null
+    chains.find((chain) =>
+      chain.some(
+        (entry) => entryMatches(entry, current) || family(entry.alias) === family(current.model)
+      )
+    ) ??
+    chains[0] ??
+    null
   );
 }
 
-export function triedAfterFailure(chain: Chain, current: ModelOption, tried: Tried): Tried {
-  const aliases = new Set(tried.aliases);
-  for (const entry of chain) {
-    if (entryMatches(entry, current)) aliases.add(entry.key);
-  }
+export function triedAfterFailure(current: ModelOption, tried: Tried): Tried {
   const models = new Set(tried.models);
   models.add(modelKey(current.providerId, current.model));
-  return { models, aliases };
+  const families = new Set(tried.families);
+  families.add(family(current.model));
+  return { models, families };
 }
 
 export async function nextTarget(
@@ -206,10 +248,10 @@ export async function nextTarget(
   catalog: CatalogLookup
 ): Promise<Target | null> {
   for (const entry of chain) {
-    if (tried.aliases.has(entry.key)) continue;
     const option = await resolveEntry(entry, current, providers, catalog);
     if (option === null) continue;
     if (tried.models.has(modelKey(option.providerId, option.model))) continue;
+    if (tried.families.has(family(option.model))) continue;
     return { entry, option };
   }
   return null;

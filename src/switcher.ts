@@ -332,9 +332,9 @@ async function decide(
   }
   const chain = selectChain(config.chains, from);
   if (chain === null) return { action: 'ignored', reason: 'no preference chain configured' };
-  const tried = triedAfterFailure(chain, from, {
+  const tried = triedAfterFailure(from, {
     models: new Set(state.tried),
-    aliases: new Set(state.aliases),
+    families: new Set(state.families),
   });
   const providers = await availableProviders(sdk, config.handoff);
   const target = await nextTarget(chain, current, tried, providers, catalog);
@@ -342,7 +342,7 @@ async function decide(
     await saveState(sdk, event.threadId, {
       ...state,
       tried: [...tried.models],
-      aliases: [...tried.aliases],
+      families: [...tried.families],
     });
     return {
       action: 'exhausted',

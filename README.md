@@ -43,30 +43,37 @@ own retry plugins.
 
 ## Preference chains
 
-Write one chain per line, best model first, with `->` between entries (`→`,
-`=>`, `>` and `,` work too). An entry is either
+Edit the chains under **Settings → Preservere → Preference chains**. Each chain
+is a list of models, best first:
 
-- a model name, such as `opus-5.5`, `astra-6.2` or `grok-4.7`, matched loosely
-  against the model ids and display names each provider lists: every word and
-  version number in the entry has to appear, so `astra-6.2` matches
-  `amazon-bedrock/global.openai.gpt-6.2-astra` and Codex's `gpt-6.2-astra`,
-  but not `gpt-6-astra`; or
-- `provider:model`, such as `claude-code:opus-5.5` or
-  `pi:amazon-bedrock/us.xai.grok-4.7`, to pin the provider.
+- **Add model** opens bb's own provider and model picker, with every model
+  your providers list; pick one and press **Add**.
+- Drag a row by its handle to change the order, or remove it with ×.
+- **Add a chain** starts another list. A thread uses the first chain that
+  lists its model, or the first chain when none does.
 
-A thread uses the first chain that contains its current model, or the first
-chain when none does. A model name resolves on the thread's own provider first,
-choosing the variant that shares the longest prefix with the current model, so
-a thread on `amazon-bedrock/us.anthropic.claude-opus-5-5` moves to
-`amazon-bedrock/us.openai.gpt-6.2-astra` and stays in the US region. Only when
-the thread's provider has no match does it look at the other available
-providers, in the order bb lists them.
+The default chain, `opus-5.5 -> astra-6.2 -> grok-4.7`, uses model names that
+match any provider: every word and version number in the name has to appear in
+a model's id or display name, so `astra-6.2` matches
+`amazon-bedrock/global.openai.gpt-6.2-astra` and Codex's `gpt-6.2-astra`, but
+not `gpt-6-astra`. Such rows show **Any provider** and what they resolve to
+right now. A model you pick in the picker is pinned to its provider.
 
-A model counts as tried once it was filtered on the thread, and so does every
-chain entry it matches: after Opus 5.5 is filtered on Pi, Preservere does not
-try Opus 5.5 on Claude Code next. A later failure of a model the thread was
-already moved away from (a stray retry, or a turn you sent on it by hand) is
-left alone; run `bb preservere reset` to let the chain start over.
+Preservere compares models by family, ignoring region, vendor prefix, dates and
+version suffixes: `amazon-bedrock/us.anthropic.claude-opus-5-5` and Claude
+Code's `claude-opus-5-5` are the same model. When the thread's own provider
+offers the next model's family, the thread stays there, on the variant closest
+to its current model, so a thread on `amazon-bedrock/us.anthropic.claude-opus-5-5`
+moves to `amazon-bedrock/us.openai.gpt-6.2-astra` even when the chain names the
+global one, and stays in the US region. Only when the thread's provider lacks
+the model does Preservere go to the provider the row names (or, for a model
+name, the other available providers in the order bb lists them).
+
+A model family counts as tried once it was filtered on the thread: after Opus
+5.5 is filtered on Pi, Preservere does not try Opus 5.5 on Claude Code next. A
+later failure of a model the thread was already moved away from (a stray retry,
+or a turn you sent on it by hand) is left alone; run `bb preservere reset` to
+let the chain start over.
 
 ## How it switches
 
@@ -89,25 +96,24 @@ left alone; run `bb preservere reset` to let the chain start over.
 | Setting | Default | |
 | --- | --- | --- |
 | Switch models on content filter errors | on | the master switch |
-| Preference chains | `opus-5.5 -> astra-6.2 -> grok-4.7` | one chain per line |
 | Hand off to a new thread when the next model needs another provider | on | |
 | Treat every failure the provider classifies as policy as a content filter error | on | |
 | Content filter pattern | `content[_ -]?filter\|flagged for possible` | case-insensitive regular expression |
 
-```bash
-bb plugin config preservere set chains 'opus-5.5 -> astra-6.2 -> grok-4.7'
-```
-
 ## Commands
 
 ```bash
-bb preservere resolve [thread]   # what each chain entry resolves to from that thread
-bb preservere status [thread]    # tried models and switches, as JSON
-bb preservere reset [thread]     # forget the tried models, so the chain starts over
+bb preservere chains                 # the chains, one per line
+bb preservere chains set '<chains>'  # replace them: lines or ; between chains, -> between models
+bb preservere resolve [thread]       # what each chain entry resolves to from that thread
+bb preservere status [thread]        # tried models and switches, as JSON
+bb preservere reset [thread]         # forget the tried models, so the chain starts over
 ```
 
-Without a thread id the commands use the thread they run in. Decisions are
-written to the plugin log: `bb plugin logs preservere`.
+`chains set` takes model names and `provider:model` pairs, such as
+`bb preservere chains set 'opus-5.5 -> pi:amazon-bedrock/global.xai.grok-4.7'`.
+Without a thread id the thread commands use the thread they run in. Decisions
+are written to the plugin log: `bb plugin logs preservere`.
 
 ## License
 

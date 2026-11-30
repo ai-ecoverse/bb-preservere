@@ -1,9 +1,10 @@
 import type { BbPluginApi, PluginTurnFailedEvent } from '@get-bb/plugin-sdk';
 import { cliCommand, defineCli, PluginCliError } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
-import { type Chain, type Current, parseChains, resolveEntry } from './src/chain.ts';
+import { type Chain, type Current, resolveEntry } from './src/chain.ts';
 import { compilePattern, DEFAULT_FILTER_PATTERN, isValidPattern } from './src/detect.ts';
 import { emptyState, parseState, toMetadata } from './src/state.ts';
+import { fromText, readStored, toChains, toText, writeStored } from './src/store.ts';
 import {
   availableProviders,
   type Config,
@@ -12,24 +13,15 @@ import {
   type Outcome,
   readExecution,
 } from './src/switcher.ts';
+import { buildView, rpcContract } from './src/view.ts';
 
-export const DEFAULT_CHAINS = 'opus-5.5 -> astra-6.2 -> grok-4.7';
+export { rpcContract };
+
 export const HOLD_MS = 10 * 60 * 1000;
 
 function defineSettings(bb: BbPluginApi) {
   return bb.settings.define({
     enabled: { type: 'boolean', label: 'Switch models on content filter errors', default: true },
-    chains: {
-      type: 'string',
-      label: 'Preference chains',
-      description:
-        'One chain per line, best model first, entries separated by ->. An entry is a model name such as opus-5.5, or provider:model such as claude-code:claude-opus-5-5.',
-      experimental_multiline: true,
-      experimental_schema: z
-        .string()
-        .refine((value) => parseChains(value).length > 0, 'Add at least one chain'),
-      default: DEFAULT_CHAINS,
-    },
     handoff: {
       type: 'boolean',
       label: 'Hand off to a new thread when the next model needs another provider',
@@ -52,11 +44,13 @@ function defineSettings(bb: BbPluginApi) {
 
 type Settings = ReturnType<typeof defineSettings>;
 
-export async function readConfig(settings: Settings): Promise<Config> {
+type Kv = BbPluginApi['storage']['kv'];
+
+export async function readConfig(settings: Settings, kv: Kv): Promise<Config> {
   const values = await settings.get();
   return {
     enabled: values.enabled,
-    chains: parseChains(values.chains),
+    chains: toChains(await readStored(kv)),
     detect: {
       pattern: compilePattern(values.filterPattern),
       policyCategory: values.policyCategory,
@@ -120,57 +114,104 @@ async function resolveChains(
   return `Resolved from ${from}${config.handoff ? '' : ' (handoff off)'}:\n${blocks.join('\n\n')}\n`;
 }
 
-function registerCli(bb: BbPluginApi, settings: Settings): void {
-  const thread = { name: 'thread', description: 'Thread id; defaults to the calling thread' };
-  bb.cli.register(
-    defineCli({
-      name: 'preservere',
-      summary: 'Switch threads to the next model in a preference chain after content filter errors',
-      commands: {
-        status: cliCommand({
-          summary: "Show a thread's tried models and switches",
-          positionals: [thread],
-          async run(input, ctx) {
-            const threadId = requireThread(input.positionals.thread, ctx.threadId);
-            const state = parseState(await bb.sdk.threads.getPluginMetadata({ threadId }));
-            return { exitCode: 0, stdout: `${JSON.stringify(toMetadata(state), null, 2)}\n` };
-          },
-        }),
-        reset: cliCommand({
-          summary: 'Forget which models a thread has tried',
-          positionals: [thread],
-          async run(input, ctx) {
-            const threadId = requireThread(input.positionals.thread, ctx.threadId);
-            await bb.sdk.threads.updatePluginMetadata({ threadId, set: toMetadata(emptyState()) });
-            return { exitCode: 0, stdout: `${threadId}: tried models cleared\n` };
-          },
-        }),
-        resolve: cliCommand({
-          summary: 'Show which provider and model each chain entry resolves to',
-          positionals: [thread],
-          async run(input, ctx) {
-            const config = await readConfig(settings);
-            const stdout = await resolveChains(
-              bb,
-              config,
-              input.positionals.thread ?? ctx.threadId
-            );
-            return { exitCode: 0, stdout };
-          },
-        }),
+const CHANGED = 'chains-changed';
+
+async function saveChains(bb: BbPluginApi, chains: string[][]) {
+  const stored = await writeStored(bb.storage.kv, chains);
+  bb.realtime.publish(CHANGED, null);
+  return stored;
+}
+
+function chainCommands(bb: BbPluginApi) {
+  return {
+    chains: cliCommand({
+      summary: 'Print the preference chains, one per line',
+      async run() {
+        const stored = await readStored(bb.storage.kv);
+        return { exitCode: 0, stdout: `${toText(stored)}\n` };
       },
-    })
-  );
+    }),
+    'chains set': cliCommand({
+      summary: 'Replace the preference chains',
+      positionals: [
+        {
+          name: 'chains',
+          description:
+            'Chains separated by newlines or ;, entries by ->, such as "opus-5.5 -> pi:amazon-bedrock/global.xai.grok-4.7"',
+          required: true,
+        },
+      ],
+      async run(input) {
+        const parsed = fromText(input.positionals.chains);
+        if (parsed.length === 0) {
+          throw new PluginCliError('no chain given', {
+            code: 'chains_required',
+            hint: 'Pass at least one model, such as `bb preservere chains set "opus-5.5 -> grok-4.7"`.',
+          });
+        }
+        const stored = await saveChains(bb, parsed);
+        return { exitCode: 0, stdout: `${toText(stored)}\n` };
+      },
+    }),
+  };
+}
+
+function threadCommands(bb: BbPluginApi, settings: Settings) {
+  const thread = { name: 'thread', description: 'Thread id; defaults to the calling thread' };
+  return {
+    status: cliCommand({
+      summary: "Show a thread's tried models and switches",
+      positionals: [thread],
+      async run(input, ctx) {
+        const threadId = requireThread(input.positionals.thread, ctx.threadId);
+        const state = parseState(await bb.sdk.threads.getPluginMetadata({ threadId }));
+        return { exitCode: 0, stdout: `${JSON.stringify(toMetadata(state), null, 2)}\n` };
+      },
+    }),
+    reset: cliCommand({
+      summary: 'Forget which models a thread has tried',
+      positionals: [thread],
+      async run(input, ctx) {
+        const threadId = requireThread(input.positionals.thread, ctx.threadId);
+        await bb.sdk.threads.updatePluginMetadata({ threadId, set: toMetadata(emptyState()) });
+        return { exitCode: 0, stdout: `${threadId}: tried models cleared\n` };
+      },
+    }),
+    resolve: cliCommand({
+      summary: 'Show which provider and model each chain entry resolves to',
+      positionals: [thread],
+      async run(input, ctx) {
+        const config = await readConfig(settings, bb.storage.kv);
+        const threadId = input.positionals.thread ?? ctx.threadId;
+        return { exitCode: 0, stdout: await resolveChains(bb, config, threadId) };
+      },
+    }),
+  };
 }
 
 export default function plugin(bb: BbPluginApi): void {
   const settings = defineSettings(bb);
   bb.events.on('turn.failed', async (event: PluginTurnFailedEvent) => {
-    const outcome = await handleTurnFailed(bb, event, await readConfig(settings));
+    const config = await readConfig(settings, bb.storage.kv);
+    const outcome = await handleTurnFailed(bb, event, config);
     const message = describeOutcome(event.threadId, outcome);
     if (outcome.action === 'error') bb.log.error(message);
     else if (outcome.action === 'ignored') bb.log.debug(message);
     else bb.log.info(message);
   });
-  registerCli(bb, settings);
+  bb.rpc.register(rpcContract, {
+    async 'chains.get'() {
+      return buildView(bb.sdk, await readStored(bb.storage.kv));
+    },
+    async 'chains.set'({ chains }) {
+      return buildView(bb.sdk, await saveChains(bb, chains));
+    },
+  });
+  bb.cli.register(
+    defineCli({
+      name: 'preservere',
+      summary: 'Switch threads to the next model in a preference chain after content filter errors',
+      commands: { ...chainCommands(bb), ...threadCommands(bb, settings) },
+    })
+  );
 }

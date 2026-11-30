@@ -1,7 +1,8 @@
 {
   "extends": "@ai-ecoverse/slicc-shared-web/tsconfig.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node"],
+    "jsx": "react-jsx"
   },
-  "include": ["server.ts", "src/**/*.ts"]
+  "include": ["server.ts", "app.tsx", "app/**/*.tsx", "src/**/*.ts"]
 }

@@ -30,7 +30,8 @@
       "icon": "./assets/logo.svg"
     },
     "server": "./server.ts",
-    "skills": []
+    "skills": [],
+    "app": "./app.tsx"
   },
   "scripts": {
     "prepare": "slicc-install-hooks",
@@ -43,6 +44,10 @@
     "release": "semantic-release"
   },
   "dependencies": {
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/modifiers": "9.0.0",
+    "@dnd-kit/sortable": "10.0.0",
+    "@dnd-kit/utilities": "3.2.2",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -52,11 +57,13 @@
     "@semantic-release/git": "11.0.1",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
     "better-sqlite3": "13.2.0",
     "cron-parser": "5.10.7",
     "hono": "4.13.23",
     "lefthook": "2.2.4",
     "monocart-coverage-reports": "3.3.1",
+    "react": "19.3.1",
     "semantic-release": "25.0.9",
     "typescript": "7.0.2"
   }

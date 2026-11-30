@@ -4,6 +4,7 @@ import {
   makeTurnFailedEvent,
 } from '@get-bb/plugin-sdk/testing';
 import plugin from '../../server.ts';
+import { fromText } from '../../src/store.ts';
 
 function model(id, displayName, efforts = ['low', 'medium', 'high'], fallback = 'medium') {
   return {
@@ -42,13 +43,21 @@ export const CATALOGS = {
   'acp-grok': [model('grok-4.7-build-fast', 'Grok 4.7 Fast'), model('grok-4.7', 'Grok 4.7')],
 };
 
+export const NAMES = {
+  pi: 'Pi',
+  codex: 'Codex',
+  'claude-code': 'Claude Code',
+  'acp-grok': 'Grok Build',
+};
+
 export const FILTERED = 'Provider stopped with: content_filtered';
 
 export function createWorld({
-  settings = {},
+  settings: allSettings = {},
   catalogs = CATALOGS,
   available = Object.keys(catalogs),
 } = {}) {
+  const { chains, ...settings } = allSettings;
   const threads = new Map();
   const events = new Map();
   const metadata = new Map();
@@ -234,7 +243,11 @@ export function createWorld({
       providers: {
         list: () =>
           Promise.resolve(
-            Object.keys(catalogs).map((id) => ({ id, available: available.includes(id) }))
+            Object.keys(catalogs).map((id) => ({
+              id,
+              displayName: NAMES[id] ?? id,
+              available: available.includes(id),
+            }))
           ),
         models: ({ providerId }) =>
           catalogs[providerId]
@@ -259,6 +272,7 @@ export function createWorld({
     addEvent,
     fail,
     async load() {
+      if (chains !== undefined) await bb.storage.kv.set('chains', fromText(chains));
       await plugin(bb);
     },
     lastExecution(threadId) {

@@ -13,7 +13,7 @@ const switchSchema = z.object({
 
 const stateSchema = z.object({
   tried: z.array(z.string()).catch([]),
-  aliases: z.array(z.string()).catch([]),
+  families: z.array(z.string()).catch([]),
   handled: z.array(z.string()).catch([]),
   switches: z.array(switchSchema).catch([]),
   sourceThreadId: z.string().nullable().catch(null),
@@ -23,7 +23,7 @@ export type SwitchRecord = z.infer<typeof switchSchema>;
 export type ThreadState = z.infer<typeof stateSchema>;
 
 export function emptyState(): ThreadState {
-  return { tried: [], aliases: [], handled: [], switches: [], sourceThreadId: null };
+  return { tried: [], families: [], handled: [], switches: [], sourceThreadId: null };
 }
 
 export function parseState(value: unknown): ThreadState {
@@ -43,13 +43,13 @@ export function recordHandled(state: ThreadState, requestId: string): ThreadStat
 
 export function recordSwitch(
   state: ThreadState,
-  tried: { models: ReadonlySet<string>; aliases: ReadonlySet<string> },
+  tried: { models: ReadonlySet<string>; families: ReadonlySet<string> },
   entry: SwitchRecord
 ): ThreadState {
   return {
     ...state,
     tried: [...tried.models],
-    aliases: [...tried.aliases],
+    families: [...tried.families],
     switches: tail([...state.switches, entry], SWITCH_LIMIT),
   };
 }
@@ -59,7 +59,7 @@ export function toMetadata(
 ): Record<string, string[] | SwitchRecord[] | string | null> {
   return {
     tried: state.tried,
-    aliases: state.aliases,
+    families: state.families,
     handled: state.handled,
     switches: state.switches,
     sourceThreadId: state.sourceThreadId,
