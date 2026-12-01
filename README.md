@@ -17,6 +17,14 @@ chain runs out.
 
 ## Install
 
+From the bb marketplace:
+
+```bash
+bb plugin install preservere@bb-community
+```
+
+Or directly from GitHub, tracking releases:
+
 ```bash
 bb plugin install git:https://github.com/ai-ecoverse/bb-preservere.git@^1.0.0
 ```

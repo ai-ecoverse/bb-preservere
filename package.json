@@ -33,6 +33,13 @@
     "skills": [],
     "app": "./app.tsx"
   },
+  "bbMarketplace": {
+    "category": "agents-and-providers",
+    "screenshots": [
+      "./screenshots/settings.png",
+      "./screenshots/add-model.png"
+    ]
+  },
   "scripts": {
     "prepare": "slicc-install-hooks",
     "build": "bb plugin build .",
