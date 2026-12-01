@@ -13,6 +13,8 @@ to the best model in that chain it has not tried yet and runs the failed turn
 again. If that model is filtered too, it moves on to the next one, until the
 chain runs out.
 
+![Preservere's settings: the content filter options and a preference chain of five models, each row with a drag handle, its provider and a remove button](screenshots/settings.png)
+
 ## Install
 
 ```bash
@@ -48,6 +50,9 @@ is a list of models, best first:
 
 - **Add model** opens bb's own provider and model picker, with every model
   your providers list; pick one and press **Add**.
+
+  ![Adding a model to a chain with bb's provider and model picker](screenshots/add-model.png)
+
 - Drag a row by its handle to change the order, or remove it with ×.
 - **Add a chain** starts another list. A thread uses the first chain that
   lists its model, or the first chain when none does.
