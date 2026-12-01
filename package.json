@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-preservere",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Switches a bb thread to the next model in your preference chain when a provider's content filter stops it.",
   "license": "MIT",
   "type": "module",
