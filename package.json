@@ -60,7 +60,7 @@
   "devDependencies": {
     "@ai-ecoverse/slicc-shared-web": "3.4.1",
     "@biomejs/biome": "2.6.9",
-    "@get-bb/plugin-sdk": "0.6.202",
+    "@get-bb/plugin-sdk": "0.6.205",
     "@semantic-release/git": "11.0.1",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "26.6.11",
