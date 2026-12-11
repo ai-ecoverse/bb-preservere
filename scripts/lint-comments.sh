@@ -1,7 +1,7 @@
 #!/bin/sh
 set -u
 allowed='^PLUGIN_OVERVIEW\.md: documentation file is not allowed|^slicc-lint-comments: FAIL$'
-report=$(npx --no-install slicc-lint-comments 2>&1)
+report=$(node_modules/.bin/slicc-lint-comments 2>&1)
 status=$?
 if [ "$status" -eq 0 ]; then
   printf '%s\n' "$report"
