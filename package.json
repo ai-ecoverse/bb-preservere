@@ -67,7 +67,7 @@
     "@types/react": "19.3.4",
     "better-sqlite3": "13.2.0",
     "cron-parser": "5.10.7",
-    "hono": "4.13.27",
+    "hono": "5.0.1",
     "lefthook": "2.3.3",
     "monocart-coverage-reports": "3.3.2",
     "react": "19.3.1",
