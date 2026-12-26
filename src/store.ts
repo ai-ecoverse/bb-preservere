@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { type Chain, type ChainEntry, parseChains, parseEntry } from './chain.ts';
 
 export const CHAINS_KEY = 'chains';
-export const DEFAULT_CHAINS = 'opus-5.5 -> astra-6.2 -> grok-4.7';
+export const DEFAULT_CHAINS = 'opus-5.6 -> astra-6.2 -> grok-4.7';
 export const MAX_CHAINS = 20;
 export const MAX_ENTRIES = 30;
 
