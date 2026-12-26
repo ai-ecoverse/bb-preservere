@@ -15,7 +15,16 @@ import {
   triedAfterFailure,
 } from './chain.ts';
 import { type DetectOptions, isContentFiltered } from './detect.ts';
-import { parseState, recordHandled, recordSwitch, type ThreadState, toMetadata } from './state.ts';
+import { matchesSetting, readArmed } from './returner.ts';
+import {
+  type Armed,
+  parseState,
+  recordHandled,
+  recordSwitch,
+  type ThreadState,
+  toMetadata,
+} from './state.ts';
+import { requestDataSchema, type Sdk, saveState } from './thread-data.ts';
 
 export interface Config {
   enabled: boolean;
@@ -46,17 +55,6 @@ const errorDataSchema = z.object({
   code: z.string().nullish(),
 });
 
-const executionSchema = z.object({
-  model: z.string().min(1),
-  reasoningLevel: z.string().nullish(),
-  permissionMode: z.string().nullish(),
-});
-
-const requestDataSchema = z.object({
-  requestId: z.string().nullish(),
-  execution: executionSchema,
-});
-
 const modelSchema = z.object({
   model: z.string(),
   displayName: z.string().catch(''),
@@ -66,8 +64,6 @@ const modelSchema = z.object({
     .catch([])
     .default([]),
 });
-
-type Sdk = BbPluginApi['sdk'];
 
 interface EventRow {
   type: string;
@@ -174,10 +170,6 @@ function label(option: ModelOption): string {
   return `${option.providerId} · ${option.displayName}`;
 }
 
-async function saveState(sdk: Sdk, threadId: string, state: ThreadState): Promise<void> {
-  await sdk.threads.updatePluginMetadata({ threadId, set: toMetadata(state) });
-}
-
 interface Plan {
   sdk: Sdk;
   event: PluginTurnFailedEvent;
@@ -201,6 +193,16 @@ function switchRecord(plan: Plan, mode: 'retry' | 'handoff', threadId: string) {
   };
 }
 
+async function armReturn(plan: Plan, reasoningLevel: string | null): Promise<Armed> {
+  const left = { model: plan.execution.model, reasoningLevel: plan.execution.reasoningLevel };
+  const earlier = await readArmed(plan.sdk, plan.event.threadId, plan.state);
+  return {
+    at: plan.now,
+    on: { model: plan.target.option.model, reasoningLevel },
+    preferred: earlier !== null && matchesSetting(earlier.on, left) ? earlier.preferred : left,
+  };
+}
+
 async function switchModel(plan: Plan): Promise<Outcome> {
   const { sdk, event, target } = plan;
   const threadId = event.threadId;
@@ -209,6 +211,7 @@ async function switchModel(plan: Plan): Promise<Outcome> {
     model: target.option.model,
     ...(reasoningLevel === null ? {} : { reasoningLevel }),
   };
+  const armed = await armReturn(plan, reasoningLevel);
   await sdk.threads.update({ threadId, ...execution });
   const result = await sdk.threads.retry({
     threadId,
@@ -234,7 +237,7 @@ async function switchModel(plan: Plan): Promise<Outcome> {
   await saveState(
     sdk,
     threadId,
-    recordSwitch(plan.state, plan.tried, switchRecord(plan, 'retry', threadId))
+    recordSwitch(plan.state, plan.tried, switchRecord(plan, 'retry', threadId), armed)
   );
   return { action: 'retry', from: label(plan.from), to: label(target.option), queuedMessageId };
 }
@@ -263,9 +266,10 @@ async function handoff(plan: Plan): Promise<Outcome> {
   const prompt = handoffText(event.threadId, label(plan.from));
   const record = switchRecord(plan, 'handoff', event.threadId);
   const seeded = recordSwitch(
-    { ...plan.state, handled: [], sourceThreadId: event.threadId },
+    { ...plan.state, handled: [], returnCount: 0, returns: [], sourceThreadId: event.threadId },
     plan.tried,
-    record
+    record,
+    null
   );
   const spawned = await sdk.threads.spawn({
     projectId: thread.projectId,
@@ -299,7 +303,7 @@ async function handoff(plan: Plan): Promise<Outcome> {
     ],
     pluginMetadata: toMetadata(seeded),
   });
-  const handed = recordSwitch(plan.state, plan.tried, { ...record, threadId: spawned.id });
+  const handed = recordSwitch(plan.state, plan.tried, { ...record, threadId: spawned.id }, null);
   await saveState(sdk, event.threadId, handed);
   return {
     action: 'handoff',

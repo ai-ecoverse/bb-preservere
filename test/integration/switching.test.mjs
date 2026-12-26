@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createWorld } from './world.mjs';
 
-const OPUS = 'amazon-bedrock/global.anthropic.claude-opus-5-5';
+const OPUS = 'amazon-bedrock/global.anthropic.claude-opus-5-6';
 const ASTRA = 'amazon-bedrock/global.openai.gpt-6.2-astra';
 const GROK = 'amazon-bedrock/global.xai.grok-4.7';
 
@@ -29,7 +29,7 @@ describe('a content filter on the same provider', () => {
     assert.equal(retry[0].turnRequestId, 'req_thr_a_1');
     assert.match(
       retry[0].reason,
-      /Content filter on pi · Claude Opus 5\.5 \(Global\); switching to pi · GPT-6\.2 Astra \(Global\)/
+      /Content filter on pi · Claude Opus 5\.6 \(Global\); switching to pi · GPT-6\.2 Astra \(Global\)/
     );
     const state = world.metadata.get('thr_a');
     assert.deepEqual(state.tried, [`pi:${OPUS}`]);
@@ -67,7 +67,7 @@ describe('a content filter on the same provider', () => {
     world.addThread({
       id: 'thr_us',
       providerId: 'pi',
-      model: 'amazon-bedrock/us.anthropic.claude-opus-5-5',
+      model: 'amazon-bedrock/us.anthropic.claude-opus-5-6',
     });
     await world.harness.behavior.emitThreadEvent('turn.failed', world.fail('thr_us'));
     assert.equal(world.lastExecution('thr_us').model, 'amazon-bedrock/us.openai.gpt-6.2-astra');
@@ -75,7 +75,7 @@ describe('a content filter on the same provider', () => {
 
   it('falls back to the default reasoning level when the next model lacks the current one', async () => {
     const world = await piThread({
-      settings: { chains: 'opus-5.5 -> grok-4.7' },
+      settings: { chains: 'opus-5.6 -> grok-4.7' },
       thread: { reasoningLevel: 'medium' },
     });
     await world.harness.behavior.emitThreadEvent('turn.failed', world.fail('thr_a'));
@@ -155,7 +155,7 @@ describe('failures that are not content filter errors', () => {
 describe('switching provider', () => {
   it('hands off to a new thread when the next model lives on another provider', async () => {
     const world = createWorld({
-      settings: { chains: 'astra-6.2 -> claude-code:opus-5.5 -> grok-4.7' },
+      settings: { chains: 'astra-6.2 -> claude-code:opus-5.6 -> grok-4.7' },
     });
     await world.load();
     world.addThread({
@@ -173,7 +173,7 @@ describe('switching provider', () => {
     const [spawn] = world.calls('threads.spawn');
     const args = spawn[0];
     assert.equal(args.providerId, 'claude-code');
-    assert.equal(args.model, 'claude-opus-5-5');
+    assert.equal(args.model, 'claude-opus-5-6');
     assert.equal(args.permissionMode, 'full');
     assert.deepEqual(args.environment, { type: 'reuse', environmentId: 'env_1' });
     assert.equal(args.parentThreadId, 'thr_parent');
@@ -196,18 +196,18 @@ describe('switching provider', () => {
   });
 
   it('does not offer the same model on another provider once it was filtered', async () => {
-    const world = createWorld({ settings: { chains: 'astra-6.2 -> opus-5.5' } });
+    const world = createWorld({ settings: { chains: 'astra-6.2 -> opus-5.6' } });
     await world.load();
     world.addThread({ id: 'thr_codex', providerId: 'codex', model: 'gpt-6.2-astra' });
     await world.harness.behavior.emitThreadEvent('turn.failed', world.fail('thr_codex'));
     const [spawn] = world.calls('threads.spawn');
     assert.equal(spawn[0].providerId, 'pi');
-    assert.equal(spawn[0].model, 'amazon-bedrock/anthropic.claude-opus-5-5');
+    assert.equal(spawn[0].model, 'amazon-bedrock/anthropic.claude-opus-5-6');
     const child = 'thr_spawned_1';
     world.addThread({
       id: child,
       providerId: 'pi',
-      model: 'amazon-bedrock/anthropic.claude-opus-5-5',
+      model: 'amazon-bedrock/anthropic.claude-opus-5-6',
     });
     await world.harness.behavior.emitThreadEvent('turn.failed', world.fail(child));
     assert.equal(world.calls('threads.spawn').length, 1);
@@ -215,7 +215,7 @@ describe('switching provider', () => {
   });
 
   it('hands off only once when the source thread fails again', async () => {
-    const world = createWorld({ settings: { chains: 'astra-6.2 -> opus-5.5' } });
+    const world = createWorld({ settings: { chains: 'astra-6.2 -> opus-5.6' } });
     await world.load();
     world.addThread({ id: 'thr_codex', providerId: 'codex', model: 'gpt-6.2-astra' });
     await world.harness.behavior.emitThreadEvent('turn.failed', world.fail('thr_codex'));
@@ -228,7 +228,7 @@ describe('switching provider', () => {
 
   it('skips models on other providers when handoff is off', async () => {
     const world = createWorld({
-      settings: { chains: 'astra-6.2 -> opus-5.5 -> astra-6', handoff: false },
+      settings: { chains: 'astra-6.2 -> opus-5.6 -> astra-6', handoff: false },
     });
     await world.load();
     world.addThread({ id: 'thr_codex', providerId: 'codex', model: 'gpt-6.2-astra' });
@@ -239,7 +239,7 @@ describe('switching provider', () => {
 
   it('ignores providers that are not available', async () => {
     const world = createWorld({
-      settings: { chains: 'astra-6.2 -> opus-5.5' },
+      settings: { chains: 'astra-6.2 -> opus-5.6' },
       available: ['codex'],
     });
     await world.load();
@@ -270,11 +270,11 @@ describe('the preservere command', () => {
 
   it('resolves each chain entry from the thread it runs in', async () => {
     const world = await piThread({
-      settings: { chains: 'opus-5.5 -> astra-6.2 -> sonnet-9\ncodex:astra-6' },
+      settings: { chains: 'opus-5.6 -> astra-6.2 -> sonnet-9\ncodex:astra-6' },
     });
     const result = await world.harness.behavior.runCli(['resolve', 'thr_a']);
     assert.equal(result.exitCode, 0);
-    assert.match(result.stdout, new RegExp(`opus-5\\.5 → pi:${OPUS.replaceAll('.', '\\.')}`));
+    assert.match(result.stdout, new RegExp(`opus-5\\.6 → pi:${OPUS.replaceAll('.', '\\.')}`));
     assert.match(result.stdout, new RegExp(`astra-6\\.2 → pi:${ASTRA.replaceAll('.', '\\.')}`));
     assert.match(result.stdout, /sonnet-9 → not available/);
     assert.match(result.stdout, /codex:astra-6 → codex:gpt-6-astra/);

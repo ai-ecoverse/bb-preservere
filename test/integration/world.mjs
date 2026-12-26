@@ -1,5 +1,7 @@
 import {
   createFakePluginHost,
+  makeMessageDispatchHookContext,
+  makeQueueEntry,
   makeThreadResponse,
   makeTurnFailedEvent,
 } from '@get-bb/plugin-sdk/testing';
@@ -24,9 +26,9 @@ function model(id, displayName, efforts = ['low', 'medium', 'high'], fallback = 
 export const CATALOGS = {
   pi: [
     model('amazon-bedrock/anthropic.claude-opus-4-5-20251101-v1:0', 'Claude Opus 4.5'),
-    model('amazon-bedrock/anthropic.claude-opus-5-5', 'Claude Opus 5.5'),
-    model('amazon-bedrock/global.anthropic.claude-opus-5-5', 'Claude Opus 5.5 (Global)'),
-    model('amazon-bedrock/us.anthropic.claude-opus-5-5', 'Claude Opus 5.5 (US)'),
+    model('amazon-bedrock/anthropic.claude-opus-5-6', 'Claude Opus 5.6'),
+    model('amazon-bedrock/global.anthropic.claude-opus-5-6', 'Claude Opus 5.6 (Global)'),
+    model('amazon-bedrock/us.anthropic.claude-opus-5-6', 'Claude Opus 5.6 (US)'),
     model('amazon-bedrock/global.openai.gpt-6-astra', 'GPT-6 Astra (Global)'),
     model('amazon-bedrock/openai.gpt-6.2-astra', 'GPT-6.2 Astra'),
     model('amazon-bedrock/global.openai.gpt-6.2-astra', 'GPT-6.2 Astra (Global)'),
@@ -39,7 +41,7 @@ export const CATALOGS = {
     ),
   ],
   codex: [model('gpt-6.2-astra', 'GPT-6.2 Astra'), model('gpt-6-astra', 'GPT-6 Astra')],
-  'claude-code': [model('claude-opus-5-5', 'Opus 5.5'), model('claude-opus-5', 'Opus 5')],
+  'claude-code': [model('claude-opus-5-6', 'Opus 5.6'), model('claude-opus-5', 'Opus 5')],
   'acp-grok': [model('grok-4.7-build-fast', 'Grok 4.7 Fast'), model('grok-4.7', 'Grok 4.7')],
 };
 
@@ -65,18 +67,20 @@ export function createWorld({
   let sequence = 0;
   let spawned = 0;
   let clock = 1_000;
+  let time = 0;
 
   function addEvent(threadId, type, data, turnId = null) {
     sequence += 1;
+    time = Math.max(Date.now(), time + 1);
     const list = events.get(threadId) ?? [];
     list.push({
       id: `evt_${sequence}`,
       threadId,
       type,
       turnId,
-      sequence,
+      seq: sequence,
       data,
-      createdAt: sequence,
+      createdAt: time,
     });
     events.set(threadId, list);
   }
@@ -124,12 +128,87 @@ export function createWorld({
     });
   }
 
-  function listEvents({ threadId, types, order = 'asc', limit }) {
+  function listEvents({ threadId, types, order = 'asc', limit, beforeSeq = Infinity }) {
     const rows = (events.get(threadId) ?? []).filter(
-      (row) => types === undefined || types.includes(row.type)
+      (row) => row.seq < beforeSeq && (types === undefined || types.includes(row.type))
     );
     const ordered = order === 'desc' ? [...rows].reverse() : rows;
     return Promise.resolve(limit === undefined ? ordered : ordered.slice(0, Number(limit)));
+  }
+
+  function lastExecution(threadId) {
+    return [...(events.get(threadId) ?? [])]
+      .reverse()
+      .find((row) => row.type === 'client/turn/requested')?.data.execution;
+  }
+
+  function effectiveExecution(threadId) {
+    const { model, reasoningLevel } = threads.get(threadId);
+    const last = lastExecution(threadId);
+    return {
+      model: model ?? last.model,
+      reasoningLevel: reasoningLevel ?? last.reasoningLevel,
+      permissionMode: 'full',
+      serviceTier: 'default',
+    };
+  }
+
+  function setStatus(threadId, status) {
+    threads.set(threadId, { ...threads.get(threadId), status });
+  }
+
+  function start(threadId, execution) {
+    setStatus(threadId, 'active');
+    addEvent(threadId, 'client/turn/requested', {
+      requestId: `req_${threadId}_turn_${sequence}`,
+      execution,
+    });
+  }
+
+  async function idle(threadId) {
+    setStatus(threadId, 'idle');
+    return harness.behavior.emitThreadEvent('thread.idle', {
+      thread: threads.get(threadId),
+      lastAssistantText: null,
+    });
+  }
+
+  async function dispatch(threadId, execution, row) {
+    const decision = await harness.inspection.registrations.hooks['message.dispatch'](
+      makeMessageDispatchHookContext({
+        thread: threads.get(threadId),
+        attempt: 'start-turn',
+        requestedExecution: { providerId: threads.get(threadId).providerId, ...execution },
+        queuedMessages: row === undefined ? [] : [row],
+      })
+    );
+    if (decision.action === 'proceed') {
+      if (row !== undefined) queue.delete(row.id);
+      start(threadId, execution);
+      return decision;
+    }
+    clock += 1;
+    const entry = makeQueueEntry({
+      ...row,
+      id: row?.id ?? `qm_${clock}`,
+      threadId,
+      updatedAt: clock,
+      model: execution.model,
+      reasoningLevel: execution.reasoningLevel,
+      waitingOn: { kind: 'plugin', pluginId: 'preservere', reason: decision.reason },
+    });
+    queue.set(entry.id, entry);
+    await harness.behavior.emitThreadEvent('message.queued', { entry });
+    return decision;
+  }
+
+  function redispatch(threadId) {
+    const row = [...queue.values()].find((candidate) => candidate.threadId === threadId);
+    return dispatch(
+      threadId,
+      { ...effectiveExecution(threadId), model: row.model, reasoningLevel: row.reasoningLevel },
+      row
+    );
   }
 
   function retry({ threadId, turnRequestId, sendAt, reason }) {
@@ -223,6 +302,7 @@ export function createWorld({
           threads.set(threadId, thread);
           return Promise.resolve(thread);
         },
+        defaultExecutionOptions: ({ threadId }) => Promise.resolve(effectiveExecution(threadId)),
         retry,
         spawn,
         getPluginMetadata: ({ threadId }) =>
@@ -275,11 +355,13 @@ export function createWorld({
       if (chains !== undefined) await bb.storage.kv.set('chains', fromText(chains));
       await plugin(bb);
     },
-    lastExecution(threadId) {
-      return [...(events.get(threadId) ?? [])]
-        .reverse()
-        .find((row) => row.type === 'client/turn/requested')?.data.execution;
-    },
+    lastExecution,
+    effectiveExecution,
+    setStatus,
+    idle,
+    dispatch,
+    redispatch,
+    send: (threadId) => dispatch(threadId, effectiveExecution(threadId)),
     calls(path) {
       return harness.inspection.sdk.callsTo(path);
     },
